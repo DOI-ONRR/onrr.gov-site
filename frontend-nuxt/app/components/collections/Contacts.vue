@@ -20,7 +20,8 @@ const requiresSearch = !props.page
 const searchText = ref('')
 
 const filteredContacts = computed(() => {
-  if (!searchText.value) return requiresSearch ? [] : contacts.value
+  // Hide contacts with no people — a header with no associated contacts shouldn't render.
+  if (!searchText.value) return requiresSearch ? [] : contacts.value.filter((c) => c.people?.length)
   const query = searchText.value.toLowerCase()
   return contacts.value
     .map((contact) => {

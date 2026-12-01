@@ -19,7 +19,11 @@ const props = defineProps({
 const { data: fetched } = props.topic
   ? await useAsyncQuery(getContactsByTopic, { slug: props.topic })
   : { data: ref(null) }
-const sourceGroups = computed(() => (props.topic ? (fetched.value?.contacts ?? []) : (props.groups ?? [])))
+// Drop groups with no people: a contact header with no associated contacts shouldn't render.
+const sourceGroups = computed(() => {
+  const raw = props.topic ? (fetched.value?.contacts ?? []) : (props.groups ?? [])
+  return raw.filter((g) => (g.people?.length || 0) > 0)
+})
 
 const search = ref('')
 
