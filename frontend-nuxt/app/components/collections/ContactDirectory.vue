@@ -120,7 +120,7 @@ const contactRangeEnd = computed(() => peopleBefore.value + pagePeople.value)
 
   <PaginationBar
     v-if="totalPages > 1"
-    class="margin-top-2"
+    class="margin-top-2 margin-bottom-3"
     :current-page="currentPage"
     :total-pages="totalPages"
     :visible-pages="visiblePages"
