@@ -1,6 +1,11 @@
 <script setup>
 import getIndexZones from '@/graphql/queries/collections/pricing/index_zones/getIndexZones.gql'
 
+// Page size from the collection block's `items_per_page` field (default 15 when unset).
+const props = defineProps({
+  itemsPerPage: { type: Number, default: null },
+})
+
 const { data } = await useAsyncQuery(getIndexZones)
 
 const rows = computed(() => {
@@ -49,7 +54,7 @@ const filteredRows = computed(() => {
 const {
   currentPage, totalPages, displayedItems: displayedRows,
   visiblePages, rangeStart, rangeEnd, totalItems, goToPage, resetPage,
-} = usePagination(filteredRows)
+} = usePagination(filteredRows, props.itemsPerPage || 15)
 
 watch([selectedZone, selectedYears], () => {
   resetPage()

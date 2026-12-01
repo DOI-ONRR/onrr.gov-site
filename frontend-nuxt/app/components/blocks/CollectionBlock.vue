@@ -48,7 +48,9 @@ const items = computed(() => {
   } else if (collection.value === 'announcements') {
     all = announcementsData.value?.announcements ?? []
   }
-  return all.slice(0, 5)
+  // Inline list/card collections (press releases, reporter letters, announcements) aren't
+  // paginated — honor the block's items_per_page as the cap, defaulting to 5.
+  return all.slice(0, props.block.items_per_page || 5)
 })
 </script>
 
@@ -61,17 +63,17 @@ const items = computed(() => {
     :topic="block.contact_topic.slug"
     :items-per-page="block.items_per_page"
   />
-  <Contacts v-else-if="collection === 'contacts'" :page="block.page" />
-  <IndexZones v-else-if="collection === 'index_zones'" />
-  <Ibmp v-else-if="collection === 'ibmp'" />
-  <IndianGasMajorPortion v-else-if="collection === 'indian_gas_major_portion'" />
-  <Nymex v-else-if="collection === 'NYMEX'" />
-  <PlantSpecificUcas v-else-if="collection === 'plant_specific_ucas'" />
+  <Contacts v-else-if="collection === 'contacts'" :page="block.page" :items-per-page="block.items_per_page" />
+  <IndexZones v-else-if="collection === 'index_zones'" :items-per-page="block.items_per_page" />
+  <Ibmp v-else-if="collection === 'ibmp'" :items-per-page="block.items_per_page" />
+  <IndianGasMajorPortion v-else-if="collection === 'indian_gas_major_portion'" :items-per-page="block.items_per_page" />
+  <Nymex v-else-if="collection === 'NYMEX'" :items-per-page="block.items_per_page" />
+  <PlantSpecificUcas v-else-if="collection === 'plant_specific_ucas'" :items-per-page="block.items_per_page" />
   <Rulemakings v-else-if="collection === 'rulemakings'" />
   <Handbooks v-else-if="collection === 'handbooks'" />
   <InterestOilAndGas v-else-if="collection === 'Interest_Oil_and_Gas'" />
   <InterestSolids v-else-if="collection === 'Interest_Solids'" />
-  <ReporterLetters v-else-if="collection === 'reporter_letters' && isFullPage" />
+  <ReporterLetters v-else-if="collection === 'reporter_letters' && isFullPage" :items-per-page="block.items_per_page" />
   <template v-else-if="isFullPage" />
   <template v-else-if="collection === 'announcements'">
     <div v-for="item in items" :key="item.id" class="usa-card margin-bottom-3">

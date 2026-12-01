@@ -6,6 +6,8 @@ import getContactsByPage from '@/graphql/queries/collections/contacts/getContact
 // dropped with those fields (superseded by the topic model + ContactDirectory).
 const props = defineProps({
   page: { type: String, default: null },
+  // Page size from the collection block's `items_per_page` field (default 5 when unset).
+  itemsPerPage: { type: Number, default: null },
 })
 
 const { data } = props.page
@@ -34,7 +36,7 @@ const filteredContacts = computed(() => {
 const {
   currentPage, totalPages, displayedItems: displayedContacts,
   visiblePages, rangeStart, rangeEnd, totalItems, goToPage, resetPage,
-} = usePagination(filteredContacts, 5)
+} = usePagination(filteredContacts, props.itemsPerPage || 5)
 
 watch(searchText, () => {
   resetPage()

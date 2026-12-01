@@ -1,6 +1,11 @@
 <script setup>
 import getNYMEX from '@/graphql/queries/collections/pricing/NYMEX/getNYMEX.gql'
 
+// Page size from the collection block's `items_per_page` field (default 15 when unset).
+const props = defineProps({
+  itemsPerPage: { type: Number, default: null },
+})
+
 const { data } = await useAsyncQuery(getNYMEX)
 
 const rows = computed(() => {
@@ -38,7 +43,7 @@ const filteredRows = computed(() => {
 const {
   currentPage, totalPages, displayedItems: displayedRows,
   visiblePages, rangeStart, rangeEnd, totalItems, goToPage, resetPage,
-} = usePagination(filteredRows)
+} = usePagination(filteredRows, props.itemsPerPage || 15)
 
 watch(selectedYear, () => {
   resetPage()

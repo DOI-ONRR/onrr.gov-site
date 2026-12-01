@@ -1,6 +1,11 @@
 <script setup>
 import getReporterLetters from '@/graphql/queries/collections/reporter_letters/getReporterLetters.gql'
 
+// Page size from the collection block's `items_per_page` field (default 10 when unset).
+const props = defineProps({
+  itemsPerPage: { type: Number, default: null },
+})
+
 const { assetUrl } = useCmsContent()
 
 const { data } = await useAsyncQuery(getReporterLetters)
@@ -40,7 +45,7 @@ const filteredLetters = computed(() => {
 const {
   currentPage, totalPages, displayedItems: displayedLetters,
   visiblePages, goToPage, resetPage,
-} = usePagination(filteredLetters, 10)
+} = usePagination(filteredLetters, props.itemsPerPage || 10)
 
 watch([searchText, selectedTopics], () => {
   resetPage()
