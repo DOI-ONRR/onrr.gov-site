@@ -1,8 +1,68 @@
 # Migrating Directus Flows Between Environments
 
-This guide covers how to copy flow configurations from one environment to another (e.g., dev → staging) using a direct PostgreSQL dump of the `directus_flows` and `directus_operations` tables.
+This guide covers how to copy flow configurations from one environment to another using the `directus_flows` and `directus_operations` tables, which are **not** captured by `directus schema snapshot`.
+
+There are two approaches:
+
+- **Targeted promotion (recommended for a specific set of flow changes)** — use `scripts/promote-flows.mjs` to promote only the flows you added/changed/deleted, leaving every other flow on the target untouched. Best when the environments already share the same flow/operation UUIDs (true for dev/preview/prod here) and you changed a handful of flows. See [Targeted promotion](#targeted-promotion) below.
+- **Full mirror** — a `pg_dump` + `TRUNCATE ... CASCADE` + reimport that makes the target's entire flow set identical to the source. Use only when you really want a wholesale replacement; it deletes flows the source doesn't have. See [Full mirror](#full-mirror) below.
+
+> **CRITICAL for both approaches:** Directus loads flows and operations into memory at startup. A database import has **no effect on the running app** until you restart it:
+>
+> ```bash
+> cf restart <env>-onrr-cms --strategy rolling
+> ```
+>
+> Prod runs 2 instances, so `--strategy rolling` matters. Verify the flows in the Data Studio **after** the restart, not before.
+>
+> **Environment-specific values:** operation `options` can contain hardcoded hosts, webhook URLs, or tokens that differ per environment. `promote-flows.mjs` warns (on stderr) about any operation whose options mention `preview-onrr`, `dev-onrr`, `localhost`, or `http://`. The `onrr-flows` auth header is already env-neutral (`Bearer {{$env.FLOWS_LOCAL_TOKEN}}`, injected by `migrations/20261001A-onrr-flows-auth-header.js`) — but confirm the target has `FLOWS_LOCAL_TOKEN` set and its flows account is in `ONRR_FLOWS_ALLOWED_ROLES`, or the Publish flows will 401.
 
 ---
+
+## Targeted promotion
+
+`scripts/promote-flows.mjs` reads the changed flows from a **source** environment (read-only) and prints an idempotent SQL script to stdout. You review it, then apply the same reviewed file to each target with `psql` and restart.
+
+It handles the schema's quirks automatically: `directus_operations.flow` is `ON DELETE CASCADE` (so deleting a flow removes its operations), the `resolve`/`reject` self-foreign-keys are `NO ACTION` (so operations are inserted with those links NULL, then wired in a second pass — no dropping/restoring constraints), and `user_created` is nulled on promoted rows (it is FK-enforced on insert and the source's editing account may not exist on the target; it is audit-only).
+
+### 1. Open a tunnel to the SOURCE database
+
+```bash
+cf connect-to-service --no-client preview-onrr-cms preview-onrr-psql
+```
+
+Note the local port, user, password, and db name. Keep this terminal open.
+
+### 2. Generate the promotion SQL
+
+```bash
+cd cms
+node scripts/promote-flows.mjs \
+  --source "postgres://<user>:<pass>@localhost:<port>/<db>" \
+  --update <flowId>[,<flowId>...] \
+  > promote-flows.sql
+```
+
+`--delete` defaults to the flows removed from preview on 2026-12-03 (baked into the script); pass `--delete <id>,...` to override, or `--delete ""` for none. Pass `--null-folder` if a flow's folder id doesn't exist on the target. **Read the stderr warnings** — they flag possible environment-specific values and any dangling operation links.
+
+### 3. Review `promote-flows.sql`
+
+Confirm the updated-flow list, the operation counts, and the delete list are what you expect. This same file goes to every target, so dev and prod end up identical.
+
+### 4. Apply to each target, then restart
+
+Open a tunnel to the target (close the source tunnel first, or use a new tab), then:
+
+```bash
+psql "postgres://<user>:<pass>@localhost:<port>/<db>" -v ON_ERROR_STOP=1 -f promote-flows.sql
+cf restart <env>-onrr-cms --strategy rolling
+```
+
+The script wraps its changes in a single transaction, so a failure rolls back cleanly and leaves the target unchanged. The verification `SELECT`s at the end of the file print the promoted flows, their operation counts, and confirm the deleted flows are gone (expect 0 rows). Apply to **dev first**, smoke-test the flows in Data Studio, then apply the same file to **prod**.
+
+---
+
+## Full mirror
 
 ## Prerequisites
 
