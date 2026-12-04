@@ -51,7 +51,6 @@ module.exports = function (env) {
     EMAIL_SENDMAIL_PATH: "/usr/sbin/sendmail",
     EMAIL_FROM: "no-reply@directus.io", 
     EMAIL_TRANSPORT: "sendmail",
-    GITHUB_TOKEN: env.GITHUB_TOKEN,
     // Directus v12 license key. Set the secret per-app via `cf set-env <app>
     // LICENSE_KEY <key>` (not committed). Activates against this instance's
     // PUBLIC_URL on first use. Do NOT also set LICENSE_TOKEN — one or the other.
