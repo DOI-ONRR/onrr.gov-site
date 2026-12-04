@@ -4,6 +4,8 @@ import getPressReleasesByStatus from '@/graphql/queries/collections/press_releas
 const props = defineProps({
   status: { type: String, default: 'published' },
   paginate: { type: Boolean, default: false },
+  // Page size from the collection block's `items_per_page` field (default 15 when unset).
+  itemsPerPage: { type: Number, default: null },
 })
 
 const { assetUrl } = useCmsContent()
@@ -40,7 +42,7 @@ const filteredReleases = computed(() => {
 const {
   currentPage, totalPages, displayedItems,
   visiblePages, goToPage, resetPage,
-} = usePagination(filteredReleases)
+} = usePagination(filteredReleases, props.itemsPerPage || 15)
 
 const displayedReleases = computed(() => {
   if (!props.paginate) return filteredReleases.value

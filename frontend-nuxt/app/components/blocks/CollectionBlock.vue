@@ -74,6 +74,7 @@ const items = computed(() => {
   <InterestOilAndGas v-else-if="collection === 'Interest_Oil_and_Gas'" />
   <InterestSolids v-else-if="collection === 'Interest_Solids'" />
   <ReporterLetters v-else-if="collection === 'reporter_letters' && isFullPage" :items-per-page="block.items_per_page" />
+  <PressReleases v-else-if="collection === 'press_releases' && isFullPage" :status="block.item_status || 'published'" :items-per-page="block.items_per_page" :paginate="true" />
   <template v-else-if="isFullPage" />
   <template v-else-if="collection === 'announcements'">
     <div v-for="item in items" :key="item.id" class="usa-card margin-bottom-3">
