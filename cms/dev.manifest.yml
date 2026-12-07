@@ -4,7 +4,9 @@ applications:
   command: npx directus start
   instances: 1
   disk_quota: 5G
-  memory: 2G
+  # Stage big, run small: the buildpack needs ~4G to compile Directus's isolated-vm native
+  # dep at staging (12.6+ OOMs below this); deploy.sh scales the app back to 2G after push.
+  memory: 4G
   random-route: false
   routes:
   - route: dev-onrr-cms.apps.internal
