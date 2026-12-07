@@ -12,10 +12,18 @@
  * plus chart_cards → chart_series (O2M) and pages.hub_chart (M2O).
  *
  * The junction map is discovered at runtime from directus_relations, so it adapts if the
- * block model changes. Starting at the page, we BFS the closure, then emit one .sql file:
- * INSERT ... ON CONFLICT (id) DO NOTHING for every collected row, wrapped in a transaction
- * that sets session_replication_role = replica so FK checks and the pages URL/other triggers
- * are bypassed (source values — including url — are preserved verbatim, order-independent).
+ * block model changes. Starting at the page, we BFS the closure, then emit one .sql file
+ * that UPSERTS every collected row: each table's collected ids are DELETEd and then the
+ * source rows re-INSERTed, so a page (and its blocks) that already exists in the target is
+ * overwritten with the source's current state, and a page that doesn't exist is created.
+ * The whole thing runs in a transaction that sets session_replication_role = replica, so FK
+ * checks, ON DELETE CASCADE/SET NULL, and the pages URL/other triggers are all bypassed — the
+ * DELETE never cascades, the matching re-INSERT restores each id in the same txn, and source
+ * values (including url) are preserved verbatim, order-independent.
+ *
+ * Note: only rows in the SOURCE closure are touched. A block/junction that exists ONLY in the
+ * target (e.g. added locally, or removed upstream) is left as-is — this overwrites and adds,
+ * it does not prune target-only rows.
  *
  * Each row is serialized server-side with to_jsonb() and re-materialized on import via
  * jsonb_populate_record(NULL::<table>, ...): types round-trip (uuid/jsonb/timestamptz/arrays),
@@ -156,6 +164,11 @@ async function emit(junctionTables) {
     const q = `SELECT 'INSERT INTO "${table}" SELECT * FROM jsonb_populate_record(NULL::"${table}", ' || quote_literal(to_jsonb(t)::text) || '::jsonb) ON CONFLICT (id) DO NOTHING;' AS stmt FROM "${table}" t WHERE id = ANY($1::uuid[]) ORDER BY id`;
     const { rows } = await client.query(q, [ids]);
     out(`-- ${table} (${rows.length})`);
+    // Upsert = delete the target rows with these ids, then re-insert the source rows. Under
+    // replica role the delete never cascades, so this cleanly overwrites existing rows while
+    // inserting any that are missing. (ON CONFLICT DO NOTHING stays as a harmless guard.)
+    const idArray = ids.map((i) => `'${i}'`).join(', ');
+    out(`DELETE FROM "${table}" WHERE id = ANY(ARRAY[${idArray}]::uuid[]);`);
     for (const r of rows) out(r.stmt);
     out('');
   }

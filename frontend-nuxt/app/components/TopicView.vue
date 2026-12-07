@@ -13,6 +13,7 @@ const props = defineProps({
 
 const { resolveImages } = useCmsContent()
 const { enhance: enhanceGlossary } = useGlossary()
+const route = useRoute()
 
 const blocks = computed(() => props.page?.page_blocks ?? [])
 // Eyebrow = parent topic name (e.g. "How revenue works"); optional.
@@ -105,15 +106,19 @@ onMounted(() => {
   spy()
   enhanceGlossary(contentEl.value)
   window.addEventListener('scroll', spy, { passive: true })
+  scrollToHash()
 })
 onBeforeUnmount(() => window.removeEventListener('scroll', spy))
-watch(blocks, () => nextTick(() => { buildSections(); spy(); enhanceGlossary(contentEl.value) }))
+// blocks changes only when the page prop changes (i.e. a client-side navigation to another
+// topic page, which may reuse this component instead of remounting it) — rebuild the ids and
+// honor any incoming hash, since onMounted won't fire on a reused instance.
+watch(blocks, () => nextTick(() => { buildSections(); spy(); enhanceGlossary(contentEl.value); scrollToHash() }))
 
 // Smooth-scroll to a section (and update the hash) ourselves, so the scroll works
 // regardless of the client-assigned heading ids. scrollIntoView scrolls as far as it
 // can — a section near the page bottom rests wherever the page bottoms out, which is
 // expected. `scroll-margin-top` on the headings keeps the target clear of the top.
-function goToSection(id) {
+function goToSection(id, { smooth = true } = {}) {
   const el = contentEl.value?.querySelector(`#${CSS.escape(id)}`)
   if (!el) return
   history.replaceState(null, '', `#${id}`)
@@ -128,7 +133,19 @@ function goToSection(id) {
     nextTick(() => el.scrollIntoView({ block: 'start' }))
     return
   }
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  el.scrollIntoView(smooth ? { behavior: 'smooth', block: 'start' } : { block: 'start' })
+}
+
+// Honor a hash in the URL (e.g. a jump link from another page: .../compliance#compliance-
+// authorities). The heading ids are assigned client-side in buildSections(), AFTER Nuxt's
+// router already tried and failed to scroll to the hash — so we do it ourselves once the ids
+// exist. Instant (not smooth): on a fresh page the smooth scroll can land short as late
+// images lay out. Called from onMounted and the blocks watch so it covers both a remount and
+// a reused instance.
+function scrollToHash() {
+  if (!route.hash) return
+  const id = decodeURIComponent(route.hash.slice(1))
+  nextTick(() => goToSection(id, { smooth: false }))
 }
 </script>
 
