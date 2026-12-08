@@ -94,6 +94,7 @@ fragment pageFields on pages {
     description
     link_label
     link_url
+    columns
   }
   audience_heading
   services_heading

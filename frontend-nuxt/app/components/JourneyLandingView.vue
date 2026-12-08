@@ -170,7 +170,7 @@ const referencesHeading = computed(() => props.page?.journey_references_heading 
           <div
             v-for="card in relatedCards"
             :key="card.id"
-            class="tablet:grid-col-4 margin-bottom-2"
+            :class="[`tablet:grid-col-${card.columns || 4}`, 'margin-bottom-2']"
           >
             <div class="jl-card padding-3">
               <h3 class="font-heading-md margin-top-0">{{ card.title }}</h3>
@@ -230,6 +230,10 @@ const referencesHeading = computed(() => props.page?.journey_references_heading 
   height: 100%;
   display: flex;
   flex-direction: column;
+
+  h3 {
+    @include u-line-height('heading', 3);
+  }
 }
 
 // 'highlight' variant — the blue info accent card (paying page's "Questions about a
@@ -248,7 +252,14 @@ const referencesHeading = computed(() => props.page?.journey_references_heading 
   // `description` is WYSIWYG: tidy paragraphs and link lists from the editor.
   :deep(p) { margin: 0 0 0.5rem; }
   :deep(p:last-child) { margin-bottom: 0; }
-  :deep(ul) { margin: 0.25rem 0; padding-left: 1.1rem; }
+  :deep(ul) { 
+    margin: 0.25rem 0; 
+    padding-left: 1.1rem; 
+
+    li {
+      @include u-maxw('full');
+    }
+  }
 }
 
 // Callout description (WYSIWYG) — same tidy-up as the cards.
