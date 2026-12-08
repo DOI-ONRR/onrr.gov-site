@@ -3,6 +3,7 @@ import { productionPivot } from '../collections/production.js';
 import { revenuePivot } from '../collections/revenue.js';
 import { federalSalesPivot, federalSalesTimeseries } from '../collections/federal-sales.js';
 import { companyPivot } from '../collections/federal-revenue-by-company.js';
+import { disbursementPivot, pivotDimensions } from '../lib/breakouts.js';
 
 // Minimal chainable knex mock: every builder method records its call and returns `this`;
 // awaiting the builder resolves to `aggRows`; `.first()` resolves to the count row. This lets
@@ -313,5 +314,76 @@ describe('companyPivot', () => {
     expect(called(db, 'whereIn', (a) => a[0] === 'corporate_name' && a[1].includes('Exxon'))).toBe(true);
     expect(called(db, 'whereIn', (a) => a[0] === 'commodity' && a[1].includes('Oil'))).toBe(true);
     expect(called(db, 'whereIn', (a) => a[0] === 'revenue_type' && a[1].includes('Royalties'))).toBe(true);
+  });
+});
+
+describe('disbursementPivot — local_recipient breakout', () => {
+  it('exposes local_recipient as a valid group-by dimension', () => {
+    expect(pivotDimensions()).toContain('local_recipient');
+  });
+
+  it('groups on the derived local_recipient CASE label (County / State rows)', async () => {
+    // `dim` carries what the CASE expression would resolve to on the server.
+    const rows = [
+      { dim: 'Texas, Loving County', yr: 2020, mo: 1, amt: 100 },
+      { dim: 'Texas, Loving County', yr: 2021, mo: 1, amt: 150 },
+      { dim: 'Disbursements to New Mexico', yr: 2020, mo: 1, amt: 60 },
+    ];
+    const out = await disbursementPivot(makeDb(rows, 3), { groupBy: 'local_recipient', periodType: 'Monthly' });
+    expect(out.groupBy).toBe('local_recipient');
+    expect(out.years).toEqual([2020, 2021]);
+    const county = out.groups.find((g) => g.key === 'Texas, Loving County');
+    expect(county.byYear).toEqual({ 2020: 100, 2021: 150 });
+    expect(out.groups.find((g) => g.key === 'Disbursements to New Mexico').total).toBe(60);
+  });
+
+  it('excludes NULL local_recipient rows (non-County/State) from both queries', async () => {
+    const db = makeDb([], 0);
+    await disbursementPivot(db, { groupBy: 'local_recipient', periodType: 'Monthly' });
+    const notNull = db.calls.filter((c) => c[0] === 'whereRaw' && String(c[1]).includes('IS NOT NULL') && String(c[1]).includes('region_type'));
+    // Applied to both the aggregate and the record-count query, so totals stay aligned.
+    expect(notNull.length).toBe(2);
+  });
+
+  it('does NOT exclude "(none)" for other dimensions (keeps the bucket)', async () => {
+    const db = makeDb([], 0);
+    await disbursementPivot(db, { groupBy: 'state', periodType: 'Monthly' });
+    expect(db.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('IS NOT NULL'))).toBe(false);
+  });
+
+  it('emits the local_recipient CASE expression in SELECT and GROUP BY', async () => {
+    const db = makeDb([], 0);
+    await disbursementPivot(db, { groupBy: 'local_recipient', periodType: 'Fiscal Year' });
+    expect(called(db, 'select', (a) => String(a[0]).includes('region_type') && String(a[0]).includes('Disbursements to'))).toBe(true);
+    // Both branches guard on a non-blank state_name so a bare "Disbursements to " is excluded.
+    expect(called(db, 'select', (a) => String(a[0]).includes(`NULLIF("l"."state_name", '')`))).toBe(true);
+    expect(called(db, 'groupByRaw', (a) => String(a[0]).includes('region_type'))).toBe(true);
+  });
+
+  it('orders local_recipient groups: states first (by state), then counties (by state, county)', async () => {
+    const rows = [
+      { dim: 'Texas, Loving County', yr: 2020, mo: 1, amt: 1 },
+      { dim: 'Disbursements to New Mexico', yr: 2020, mo: 1, amt: 1 },
+      { dim: 'New Mexico, Lea County', yr: 2020, mo: 1, amt: 1 },
+      { dim: 'Disbursements to Alaska', yr: 2020, mo: 1, amt: 1 },
+      { dim: 'New Mexico, Eddy County', yr: 2020, mo: 1, amt: 1 },
+    ];
+    const out = await disbursementPivot(makeDb(rows, 5), { groupBy: 'local_recipient', periodType: 'Monthly' });
+    expect(out.groups.map((g) => g.key)).toEqual([
+      'Disbursements to Alaska',
+      'Disbursements to New Mexico',
+      'New Mexico, Eddy County',
+      'New Mexico, Lea County',
+      'Texas, Loving County',
+    ]);
+  });
+
+  it('supports local_recipient for fiscal-year pivots (annual, no month grain)', async () => {
+    const rows = [{ dim: 'Disbursements to Wyoming', yr: 2022, amt: 500 }];
+    const out = await disbursementPivot(makeDb(rows, 1), { groupBy: 'local_recipient', periodType: 'Fiscal Year' });
+    expect(out.periodType).toBe('Fiscal Year');
+    const g = out.groups.find((x) => x.key === 'Disbursements to Wyoming');
+    expect(g.total).toBe(500);
+    expect(g.months).toEqual([]);
   });
 });

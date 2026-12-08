@@ -393,9 +393,18 @@ const PIVOT_MONTHS = [null, 'January', 'February', 'March', 'April', 'May', 'Jun
 
 // The group-by dimensions the disbursement pivot supports. `recipient` is special-
 // cased (raw fund.recipient bucketed via RECIPIENT_GROUPS); the rest group directly
-// on a raw joined column. Values are the quoted SQL column expressions.
+// on a raw joined column, except `local_recipient`, which is a derived CASE label.
+// Values are the quoted SQL expressions (used verbatim in SELECT and GROUP BY).
 const PIVOT_DIMENSIONS = {
 	recipient: '"f"."recipient"',
+	// Derived geographic recipient label, mirroring the legacy query_tool_disbursement
+	// `local_recipient` CASE: County rows -> "<state>, <county> <district_type>", State
+	// rows -> "Disbursements to <state>", anything else -> NULL. Both branches require a
+	// non-blank state_name (NULLIF(..,'') IS NOT NULL) — without it a State row with a
+	// blank state would yield a bare "Disbursements to " label (concat drops NULLs).
+	// NULL falls through to disbursementPivot's IS NOT NULL exclusion. location (aliased
+	// `l`) is already left-joined by disbursementPivot's base().
+	local_recipient: `CASE WHEN "l"."region_type" = 'County' AND NULLIF("l"."state_name", '') IS NOT NULL THEN concat("l"."state_name", ', ', "l"."county", ' ', "l"."district_type") WHEN "l"."region_type" = 'State' AND NULLIF("l"."state_name", '') IS NOT NULL THEN concat('Disbursements to ', "l"."state_name") ELSE NULL END`,
 	source: '"f"."source"',
 	state: '"l"."state_name"',
 	commodity: '"c"."name"',
@@ -444,6 +453,28 @@ async function applyPivotFilters(database, q, { periodType = 'Monthly', from, to
 	}
 }
 
+// Sort helper for the local_recipient dimension. Group labels come in two shapes
+// (see PIVOT_DIMENSIONS): state-level "Disbursements to <state>" and county-level
+// "<state>, <county> <district_type>". We want all state-level groups first, ordered
+// by state, then county-level groups ordered by state then county. Returns an ordered
+// tuple [rank, state, county] (rank 0 = state, 1 = county) for a lexicographic compare.
+const LOCAL_RECIPIENT_STATE_PREFIX = 'Disbursements to ';
+function localRecipientSortKey(label) {
+	const s = String(label ?? '');
+	if (s.startsWith(LOCAL_RECIPIENT_STATE_PREFIX)) {
+		return [0, s.slice(LOCAL_RECIPIENT_STATE_PREFIX.length), ''];
+	}
+	// County label: state is everything before the first ", " (US state names have no
+	// comma); the remainder is "<county> <district_type>".
+	const i = s.indexOf(', ');
+	return [1, i === -1 ? s : s.slice(0, i), i === -1 ? '' : s.slice(i + 2)];
+}
+function compareLocalRecipient(a, b) {
+	const ka = localRecipientSortKey(a);
+	const kb = localRecipientSortKey(b);
+	return ka[0] - kb[0] || ka[1].localeCompare(kb[1]) || ka[2].localeCompare(kb[2]);
+}
+
 // Server-side pivot for the dataset-page "Preview and filter" table. Groups the
 // filtered disbursement rows by the chosen dimension, then by CALENDAR year and
 // calendar month, summing `amount`. Recipient is bucketed into RECIPIENT_GROUPS;
@@ -454,6 +485,7 @@ async function applyPivotFilters(database, q, { periodType = 'Monthly', from, to
 export async function disbursementPivot(database, opts = {}) {
 	const groupBy = PIVOT_DIMENSIONS[opts.groupBy] ? opts.groupBy : 'recipient';
 	const isRecipient = groupBy === 'recipient';
+	const isLocalRecipient = groupBy === 'local_recipient';
 	const dimExpr = PIVOT_DIMENSIONS[groupBy];
 	const table = 'disbursement';
 
@@ -481,6 +513,15 @@ export async function disbursementPivot(database, opts = {}) {
 	// Record count over the same filter set (raw disbursement rows, not aggregated).
 	const countQ = base().count(`${table}.id as n`);
 	await applyPivotFilters(database, countQ, opts);
+
+	// local_recipient has no label for non-County/State rows (the CASE ELSE NULL).
+	// Drop those rows entirely rather than lumping them into a meaningless "(none)"
+	// group — applied to BOTH queries so the record count and grand total match the
+	// displayed groups. Other dimensions keep their "(none)" bucket.
+	if (groupBy === 'local_recipient') {
+		aggQ.whereRaw(`${dimExpr} IS NOT NULL`);
+		countQ.whereRaw(`${dimExpr} IS NOT NULL`);
+	}
 
 	const [rows, countRow] = await Promise.all([aggQ, countQ.first()]);
 
@@ -518,8 +559,9 @@ export async function disbursementPivot(database, opts = {}) {
 	}
 
 	const years = [...yearSet].sort((a, b) => a - b);
-	// Recipient groups keep RECIPIENT_GROUPS (stack) order; other dimensions sort by
-	// grand total descending (largest first), matching the mockup's default.
+	// Recipient groups keep RECIPIENT_GROUPS (stack) order; local_recipient sorts
+	// geographically (states first, then counties by state+county); every other
+	// dimension sorts by grand total descending (largest first), per the mockup.
 	const recipientOrder = new Map(RECIPIENT_GROUPS.map((grp, i) => [grp.label, i]));
 	const groupList = [...groups.values()]
 		.map((g) => ({
@@ -528,11 +570,11 @@ export async function disbursementPivot(database, opts = {}) {
 			byYear: g.byYear,
 			months: [...g.months.values()].sort((a, b) => a.month - b.month),
 		}))
-		.sort((a, b) =>
-			isRecipient
-				? (recipientOrder.get(a.key) ?? 99) - (recipientOrder.get(b.key) ?? 99)
-				: b.total - a.total
-		);
+		.sort((a, b) => {
+			if (isRecipient) return (recipientOrder.get(a.key) ?? 99) - (recipientOrder.get(b.key) ?? 99);
+			if (isLocalRecipient) return compareLocalRecipient(a.key, b.key);
+			return b.total - a.total;
+		});
 
 	return {
 		groupBy,

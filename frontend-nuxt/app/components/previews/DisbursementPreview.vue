@@ -39,6 +39,7 @@ const periodParam = computed(() => (isFy.value ? 'fiscal-year' : 'monthly'))
 
 const GROUP_OPTIONS = [
   { key: 'recipient', label: 'Recipient' },
+  { key: 'local_recipient', label: 'Local recipient' },
   { key: 'source', label: 'Source' },
   { key: 'state', label: 'State' },
   { key: 'commodity', label: 'Commodity' },
