@@ -1,9 +1,8 @@
 Feature: Revenue dataset preview
 
-  Scenario: Revenue renders a flat pivot grouped by commodity with currency values
+  Scenario: Revenue renders a flat pivot (Revenue type by default) with currency values
     Given I navigate to the revenue dataset page
-    Then the revenue pivot has commodity row "Oil"
-    And the revenue pivot has commodity row "Not tied to a commodity"
+    Then the revenue pivot has row "Royalties"
     And the revenue pivot shows a currency value
     And the revenue pivot is a flat table
 
@@ -16,18 +15,24 @@ Feature: Revenue dataset preview
     And the revenue filter "State/Offshore Region" is present
     And the revenue filter "Commodity" is present
 
-  Scenario: Breaking out by Revenue type groups the table with a Revenue type column
+  Scenario: Breaking out by Commodity groups the flat table by commodity
     Given I navigate to the revenue dataset page
-    When I set the revenue breakout to "Revenue Type"
-    Then the revenue pivot has group band "Oil"
-    And the revenue pivot has column header "Revenue Type"
-    And the revenue pivot has detail row "Royalties"
+    When I set the revenue breakout to "Commodity"
+    Then the revenue pivot has column header "Commodity"
+    And the revenue pivot has row "Oil"
+    And the revenue pivot has row "Not tied to a commodity"
 
-  Scenario: Sorting by Commodity reorders the flat table alphabetically
+  Scenario: Breaking out by County labels and orders rows by state then county
     Given I navigate to the revenue dataset page
-    Then the first revenue commodity row is "Oil"
-    When I sort the revenue table by "Commodity"
-    Then the first revenue commodity row is "Gas"
+    When I set the revenue breakout to "County"
+    Then the revenue pivot has column header "County"
+    And the first revenue pivot row is "Alabama, Baldwin County"
+
+  Scenario: Sorting by the breakout column reorders the flat table alphabetically
+    Given I navigate to the revenue dataset page
+    Then the first revenue pivot row is "Royalties"
+    When I sort the revenue table by "Revenue type"
+    Then the first revenue pivot row is "Bonus"
 
   Scenario: Filter values are read from the URL query parameters
     Given I navigate to the revenue dataset page with query "?revenueTypes=Royalties"
@@ -46,7 +51,7 @@ Feature: Revenue dataset preview
     Given I navigate to the revenue dataset page
     Then the revenue pivot is a flat table
     When I set the revenue period to "Monthly"
-    Then the revenue pivot has group band "Oil"
+    Then the revenue pivot has group band "Royalties"
     And the revenue pivot has column header "Month"
 
   Scenario: The chart is a multi-series currency chart (not small multiples)

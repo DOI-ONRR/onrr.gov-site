@@ -21,7 +21,7 @@ Then('the page URL contains {string}', async ({ page }, fragment) => {
   await expect.poll(() => page.url()).toContain(fragment)
 })
 
-Then('the revenue pivot has commodity row {string}', async ({ page }, name) => {
+Then('the revenue pivot has row {string}', async ({ page }, name) => {
   await expect(wrap(page).locator('.prod-name', { hasText: name })).toBeVisible()
 })
 
@@ -53,10 +53,6 @@ When('I set the revenue period to {string}', async ({ page }, label) => {
   await page.locator('#r-period').selectOption({ label })
 })
 
-Then('the revenue pivot has detail row {string}', async ({ page }, name) => {
-  await expect(wrap(page).locator('.breakout-cell', { hasText: name }).first()).toBeVisible()
-})
-
 When('I set the revenue breakout to {string}', async ({ page }, label) => {
   await page.locator('#r-breakout').selectOption({ label })
 })
@@ -65,7 +61,7 @@ When('I sort the revenue table by {string}', async ({ page }, label) => {
   await wrap(page).locator('thead th button', { hasText: label }).first().click()
 })
 
-Then('the first revenue commodity row is {string}', async ({ page }, name) => {
+Then('the first revenue pivot row is {string}', async ({ page }, name) => {
   await expect(wrap(page).locator('tbody .prod-name').first()).toHaveText(name)
 })
 

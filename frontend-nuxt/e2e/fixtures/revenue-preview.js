@@ -68,58 +68,54 @@ const flatGroup = (key, y) => ({
   byYear: { ...y },
 })
 
+// Group labels per breakout dimension, already in the endpoint's order: revenue_type (the
+// default) and commodity rank by total (desc), so the list is total-desc; county sorts by
+// state then county. The preview trusts server order by default, so the mock returns them so.
+function revGroupsFor(dim) {
+  switch (dim) {
+    case 'commodity':
+      return ['Oil', 'Gas', 'Not tied to a commodity']
+    case 'county':
+      return ['Alabama, Baldwin County', 'Alabama, Mobile County', 'Texas, Andrews County', '(Not specified)']
+    case 'revenue_type':
+    default:
+      return ['Royalties', 'Rents', 'Bonus']
+  }
+}
+
+// Single mutually-exclusive group-by dimension (default revenue_type when no ?breakout=). Annual
+// grains are a flat table (one row per dimension value); Monthly adds month detail per group.
 export function revenuePivot(period, breakout = '') {
+  const dim = breakout || 'revenue_type'
+  const labels = revGroupsFor(dim)
+
   if (period === 'monthly') {
     const years = [2023, 2024]
-    const mgroup = (key, base) => ({
-      key,
-      total: base * 4,
-      recordCount: 4,
-      byYear: { 2023: base * 2, 2024: base * 2 },
-      months: [
-        { month: 1, monthName: 'January', byYear: { 2023: base, 2024: base }, total: base * 2 },
-        { month: 9, monthName: 'September', byYear: { 2023: base, 2024: base }, total: base * 2 },
-      ],
+    const groups = labels.map((key, i) => {
+      const base = (labels.length - i) * 500000 // index 0 largest → list order is total-desc
+      return {
+        key,
+        total: base * 4,
+        recordCount: 4,
+        byYear: { 2023: base * 2, 2024: base * 2 },
+        months: [
+          { month: 1, monthName: 'January', byYear: { 2023: base, 2024: base }, total: base * 2 },
+          { month: 9, monthName: 'September', byYear: { 2023: base, 2024: base }, total: base * 2 },
+        ],
+      }
     })
-    return {
-      groupBy: 'name',
-      periodType: 'Monthly',
-      years,
-      groups: [mgroup('Oil', 1000000), mgroup('Gas', 500000), mgroup('Not tied to a commodity', 250000)],
-      grandTotal: 7000000,
-      recordCount: 12,
-    }
+    const grandTotal = groups.reduce((a, g) => a + g.total, 0)
+    return { groupBy: dim, breakout: dim, periodType: 'Monthly', years, groups, grandTotal, recordCount: groups.length * 4 }
   }
 
   const periodType = period === 'calendar-year' ? 'Calendar Year' : 'Fiscal Year'
   const years = [2022, 2023, 2024]
-
-  if (breakout === 'revenue_type') {
-    const bgroup = (key, base) => ({
-      key,
-      total: base * 3,
-      recordCount: 6,
-      byYear: { 2022: base, 2023: base, 2024: base },
-      rows: [
-        { key: 'Royalties', byYear: { 2022: base * 0.7, 2023: base * 0.7, 2024: base * 0.7 } },
-        { key: 'Rents', byYear: { 2022: base * 0.3, 2023: base * 0.3, 2024: base * 0.3 } },
-      ],
-    })
-    return { groupBy: 'name', periodType, breakout: 'revenue_type', years, groups: [bgroup('Oil', 1000000000), bgroup('Gas', 300000000)], grandTotal: 3900000000, recordCount: 12 }
-  }
-
-  return {
-    groupBy: 'name',
-    periodType,
-    years,
-    groups: [
-      flatGroup('Oil', { 2022: 1200000000, 2023: 1300000000, 2024: 1400000000 }),
-      flatGroup('Not tied to a commodity', { 2022: 400000000, 2023: 420000000, 2024: 450000000 }),
-      flatGroup('Gas', { 2022: 300000000, 2023: 310000000, 2024: 320000000 }),
-    ],
-    grandTotal: 6100000000,
-    recordCount: 9,
-  }
+  const groups = labels.map((key, i) => {
+    const base = (labels.length - i) * 100000000 // index 0 largest → list order is total-desc
+    return flatGroup(key, { 2022: base, 2023: base + 10000000, 2024: base + 20000000 })
+  })
+  const grandTotal = groups.reduce((a, g) => a + g.total, 0)
+  return { groupBy: dim, breakout: dim, periodType, years, groups, grandTotal, recordCount: groups.length * 3 }
 }
 
 export const revenueCount = { data: [{ count: { id: 51000 } }] }
