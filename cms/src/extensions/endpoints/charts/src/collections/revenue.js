@@ -8,12 +8,14 @@ import { resolveBreakout, breakoutNames, monthlyBreakoutSummary } from '../lib/b
 //   fiscal-year   -> period.type 'Fiscal Year'    (commodity x fiscal_year)
 // Mirrors the production endpoint's single-route + `period` param design.
 //
-// Revenue is grouped by commodity (commodity.name — the commodity, matching the legacy
-// revenue-by-commodity view and the /summary breakout); the measure is `amount` and it's all
-// dollars, so — unlike production's mixed-unit volumes — totals and a shared-axis chart are
-// meaningful, and groups rank by total revenue. Revenue also filters by fund.revenue_type
-// (Royalties / Rents / Bonus / …) and by State/Offshore Region, and the range is always a
-// year range (From/To year) across every grain — Monthly just adds month detail within it.
+// Revenue is grouped by a single, caller-chosen "Break out by" dimension (?breakout=,
+// defaulting to revenue_type) — one of commodity, revenue type, product, land type, state,
+// county, or mineral lease type. The grouping is mutually exclusive: there is no fixed primary
+// column. The measure is `amount` and it's all dollars, so — unlike production's mixed-unit
+// volumes — totals and a shared-axis chart are meaningful, and groups rank by total revenue.
+// Revenue also filters by fund.revenue_type (Royalties / Rents / Bonus / …), commodity, land
+// type and State/Offshore Region, and the range is always a year range (From/To year) across
+// every grain — Monthly just adds month detail within each group.
 
 const MONTH_NAMES = [null, 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -55,16 +57,39 @@ const EXPORT_COLUMNS = {
 	'Calendar Year': [{ header: 'Calendar Year', value: (r) => ymd(r.period_date).slice(0, 4) }, ...SHARED_COLUMNS],
 };
 
-// Optional secondary breakout for the annual table: the ?breakout= value maps to the column
-// that becomes a sub-row under each commodity. Anything else = no breakout.
-const BREAKOUT_FIELDS = {
+// The single group-by dimension for the pivot ("Break out by"). The ?breakout= value picks
+// exactly one; each maps to a quoted SQL column expression (location l / commodity c / fund f
+// are all left-joined). There is no "none" — an absent or unknown value falls back to the
+// default below.
+const GROUP_DIMENSIONS = {
+	revenue_type: '"f"."revenue_type"',
+	commodity: '"c"."name"',
+	product: '"c"."product"',
 	land_type: '"l"."land_type"',
 	state: '"l"."state_name"',
-	county: '"l"."county"',
-	revenue_type: '"f"."revenue_type"',
+	// County is a derived label "<state>, <county> County" (county rows all carry
+	// district_type 'County'). Requires non-blank county + state; otherwise NULL, which
+	// groupLabel() renders as "(Not specified)".
+	county: `CASE WHEN NULLIF("l"."county", '') IS NOT NULL AND NULLIF("l"."state_name", '') IS NOT NULL THEN concat("l"."state_name", ', ', "l"."county", ' County') ELSE NULL END`,
 	mineral_lease_type: '"c"."mineral_lease_type"',
-	product: '"c"."product"',
 };
+const DEFAULT_GROUPBY = 'revenue_type';
+
+// Readable label for a group's raw dimension value; null/blank gets a dimension-appropriate
+// fallback rather than a bare "(none)".
+function groupLabel(groupBy, dim) {
+	if (dim != null && dim !== '') return dim;
+	return groupBy === 'commodity' ? 'Not tied to a commodity' : '(Not specified)';
+}
+
+// Sort key for the County dimension: county labels are "<state>, <county> County", so split on
+// the first ", " to order by state then county. Keys without a state (e.g. "(Not specified)")
+// get rank 1 and fall to the end. Returns [rank, state, county] for a tuple compare.
+function countySortKey(label) {
+	const s = String(label ?? '');
+	const i = s.indexOf(', ');
+	return i === -1 ? [1, s, ''] : [0, s.slice(0, i), s.slice(i + 2)];
+}
 
 // Apply the preview filters to a revenue query builder (joins aliased p/l/c/f). Mutates in
 // place; returns nothing (returning the thenable would run it before the caller's GROUP BY).
@@ -85,8 +110,9 @@ function applyRevenueFilters(q, { periodType, fromYear, toYear, landTypes, reven
 export async function revenuePivot(database, opts = {}) {
 	const { periodType } = opts;
 	const isMonthly = periodType === 'Monthly';
-	// Optional secondary breakout (annual grains only): commodity -> breakout value sub-rows.
-	const breakoutExpr = isMonthly ? null : BREAKOUT_FIELDS[opts.breakout] || null;
+	// Single mutually-exclusive group-by dimension; unknown/absent falls back to the default.
+	const groupBy = GROUP_DIMENSIONS[opts.breakout] ? opts.breakout : DEFAULT_GROUPBY;
+	const dimExpr = GROUP_DIMENSIONS[groupBy];
 	const yr = yearExpr(periodType);
 	const table = 'revenue';
 	const base = () =>
@@ -97,20 +123,13 @@ export async function revenuePivot(database, opts = {}) {
 			.leftJoin('commodity as c', `${table}.commodity`, 'c.id')
 			.leftJoin('fund as f', `${table}.fund`, 'f.id');
 
-	const cols = [database.raw('"c"."name" as "dim"'), database.raw(`${yr}::int as "yr"`)];
+	const cols = [database.raw(`${dimExpr} as "dim"`), database.raw(`${yr}::int as "yr"`)];
 	if (isMonthly) cols.push(database.raw('EXTRACT(MONTH FROM "p"."period_date")::int as "mo"'));
-	else if (breakoutExpr) cols.push(database.raw(`${breakoutExpr} as "sub"`));
 	cols.push(database.raw(`SUM("${table}"."amount") as "amt"`), database.raw(`COUNT(*) as "cnt"`));
 
 	const aggQ = base().select(...cols);
 	applyRevenueFilters(aggQ, opts);
-	aggQ.groupByRaw(
-		isMonthly
-			? `"c"."name", ${yr}, EXTRACT(MONTH FROM "p"."period_date")`
-			: breakoutExpr
-				? `"c"."name", ${breakoutExpr}, ${yr}`
-				: `"c"."name", ${yr}`
-	);
+	aggQ.groupByRaw(isMonthly ? `${dimExpr}, ${yr}, EXTRACT(MONTH FROM "p"."period_date")` : `${dimExpr}, ${yr}`);
 
 	const countQ = base().count(`${table}.id as n`);
 	applyRevenueFilters(countQ, opts);
@@ -121,9 +140,7 @@ export async function revenuePivot(database, opts = {}) {
 	const groups = new Map();
 	let grandTotal = 0;
 	for (const r of rows) {
-		// Revenue rows with no commodity (bonuses, rents, civil penalties, …) group under a
-		// readable label rather than a bare "(none)".
-		const label = r.dim == null || r.dim === '' ? 'Not tied to a commodity' : r.dim;
+		const label = groupLabel(groupBy, r.dim);
 		const y = Number(r.yr);
 		const amt = Number(r.amt) || 0;
 		yearSet.add(y);
@@ -131,7 +148,7 @@ export async function revenuePivot(database, opts = {}) {
 
 		let g = groups.get(label);
 		if (!g) {
-			g = { key: label, total: 0, recordCount: 0, byYear: {}, months: isMonthly ? new Map() : null, subs: breakoutExpr ? new Map() : null };
+			g = { key: label, total: 0, recordCount: 0, byYear: {}, months: isMonthly ? new Map() : null };
 			groups.set(label, g);
 		}
 		g.total += amt;
@@ -147,15 +164,6 @@ export async function revenuePivot(database, opts = {}) {
 			}
 			m.byYear[y] = (m.byYear[y] || 0) + amt;
 			m.total += amt;
-		} else if (breakoutExpr) {
-			const subKey = r.sub == null || r.sub === '' ? '(unspecified)' : r.sub;
-			let s = g.subs.get(subKey);
-			if (!s) {
-				s = { key: subKey, total: 0, byYear: {} };
-				g.subs.set(subKey, s);
-			}
-			s.byYear[y] = (s.byYear[y] || 0) + amt;
-			s.total += amt;
 		}
 	}
 
@@ -164,13 +172,20 @@ export async function revenuePivot(database, opts = {}) {
 		.map((g) => {
 			const out = { key: g.key, total: g.total, recordCount: g.recordCount, byYear: g.byYear };
 			if (isMonthly) out.months = [...g.months.values()].sort((a, b) => a.month - b.month);
-			else if (breakoutExpr) out.rows = [...g.subs.values()].sort((a, b) => b.total - a.total).map((s) => ({ key: s.key, byYear: s.byYear }));
 			return out;
 		})
-		// Revenue is single-unit (dollars), so rank commodities by total revenue.
-		.sort((a, b) => b.total - a.total);
+		// County orders geographically (by state, then county); every other dimension is
+		// single-unit (dollars) and ranks by total revenue.
+		.sort((a, b) => {
+			if (groupBy === 'county') {
+				const ka = countySortKey(a.key);
+				const kb = countySortKey(b.key);
+				return ka[0] - kb[0] || ka[1].localeCompare(kb[1]) || ka[2].localeCompare(kb[2]);
+			}
+			return b.total - a.total;
+		});
 
-	return { groupBy: 'name', periodType, breakout: breakoutExpr ? opts.breakout : null, years, groups: groupList, grandTotal, recordCount: Number(countRow?.n) || 0 };
+	return { groupBy, breakout: groupBy, periodType, years, groups: groupList, grandTotal, recordCount: Number(countRow?.n) || 0 };
 }
 
 // Raw revenue records matching the preview filters, for the "filtered selection" CSV.

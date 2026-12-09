@@ -4,14 +4,16 @@
   component, all three period grains selectable in-page via the Period filter (Monthly /
   Calendar Year / Fiscal Year):
 
-    Monthly       — grouped table (Commodity -> month detail rows) with collapsible groups.
-    Calendar Year — flat table (Commodity | one column per year).
+    Monthly       — grouped table (breakout dimension -> month detail rows) with collapsible groups.
+    Calendar Year — flat table (breakout dimension | one column per year).
     Fiscal Year   —   "
 
-  The range is always a From/To year (Monthly just adds month detail within it). Filters:
-  Period, Year From/To, Land type, Revenue type, State/Offshore Region, Commodity. Revenue is
-  single-unit (dollars), so groups rank by total revenue and the reactive chart is a normal
-  multi-series currency chart (top N commodities) rather than production's small multiples.
+  A single mutually-exclusive "Break out by" dimension (Revenue type by default; also Commodity,
+  Product, Land type, State, County, Mineral lease type) chooses the grouping — there is no fixed
+  Commodity column. The range is always a From/To year (Monthly just adds month detail within it).
+  Filters: Period, Year From/To, Land type, Revenue type, State/Offshore Region, Commodity.
+  Revenue is single-unit (dollars), so groups rank by total revenue and the reactive chart is a
+  normal multi-series currency chart (top N groups) rather than production's small multiples.
 
   Aggregation is server-side via `/charts/revenue/pivot?period=…`.
 */
@@ -43,29 +45,28 @@ const isMonthly = computed(() => periodType.value === 'Monthly')
 const periodParam = computed(() =>
   periodType.value === 'Fiscal Year' ? 'fiscal-year' : periodType.value === 'Calendar Year' ? 'calendar-year' : 'monthly',
 )
-// Number of commodity series on the chart (top N by total revenue).
+// Number of group series on the chart (top N by total revenue).
 const CHART_TOP_N = 6
 
-// Annual grains (Calendar/Fiscal Year) offer an optional secondary "Break out by" column,
-// like yearly production: Commodity becomes a collapsible band with one sub-row per breakout
-// value. Monthly already shows month detail, so the breakout is hidden there.
-const isAnnual = computed(() => !isMonthly.value)
-const BREAKOUT_OPTIONS = [
-  { value: '', label: 'None' },
-  { value: 'land_type', label: 'Land Type' },
+// The "Break out by" control chooses a single, mutually-exclusive grouping dimension (no fixed
+// Commodity column, no "None"). Revenue type is the default. It applies to every grain: Monthly
+// shows each group's month detail, annual grains are flat (one row per dimension value).
+const GROUP_OPTIONS = [
+  { value: 'revenue_type', label: 'Revenue type' },
+  { value: 'commodity', label: 'Commodity' },
+  { value: 'product', label: 'Product' },
+  { value: 'land_type', label: 'Land type' },
   { value: 'state', label: 'State' },
   { value: 'county', label: 'County' },
-  { value: 'revenue_type', label: 'Revenue Type' },
-  { value: 'mineral_lease_type', label: 'Mineral Lease Type' },
-  { value: 'product', label: 'Product' },
+  { value: 'mineral_lease_type', label: 'Mineral lease type' },
 ]
-// Seed the breakout from the URL when it names a known option (applies on annual grains).
-const breakout = ref(BREAKOUT_OPTIONS.some((o) => o.value && o.value === queryStr(route.query.breakout)) ? queryStr(route.query.breakout) : '')
-const breakoutColLabel = computed(() => BREAKOUT_OPTIONS.find((o) => o.value === breakout.value)?.label || '')
-const hasBreakout = computed(() => isAnnual.value && !!breakout.value)
-// The table is grouped (collapsible band + detail rows) for monthly, or an annual grain with
-// a breakout; otherwise it's a flat one-row-per-commodity table.
-const grouped = computed(() => isMonthly.value || hasBreakout.value)
+const DEFAULT_GROUPBY = 'revenue_type'
+// Seed the breakout from the URL when it names a known option, else the default.
+const breakout = ref(GROUP_OPTIONS.some((o) => o.value === queryStr(route.query.breakout)) ? queryStr(route.query.breakout) : DEFAULT_GROUPBY)
+const dimLabel = computed(() => GROUP_OPTIONS.find((o) => o.value === breakout.value)?.label || 'Group')
+// Monthly is a grouped (collapsible band + month detail) table; annual grains are flat
+// (one row per dimension value).
+const grouped = computed(() => isMonthly.value)
 
 // Revenue is dollars.
 function currency(v) {
@@ -86,7 +87,16 @@ const revenueTypeOptions = computed(() => options.value?.revenueTypes || [])
 const regionOptions = computed(() => options.value?.regions || [])
 const productOptions = computed(() => options.value?.products || [])
 
-// --- filter state (seeded to full range / all-selected once options load) -----
+// Default year window: the most recent N years (keeps the initial query/table small — the full
+// range can span 20+ years, which is slow for high-cardinality breakouts like County). Applies
+// to every grain (yearOptions is per-grain, sorted ascending). The user can widen via From/To.
+const LAST_N_YEARS = 5
+const defaultFromYear = computed(() => {
+  const ys = yearOptions.value
+  return ys.length ? ys[Math.max(0, ys.length - LAST_N_YEARS)] : ''
+})
+
+// --- filter state (seeded to the last N years / all-selected once options load) ----
 const filters = reactive({ fromYear: '', toYear: '', landTypes: [], revenueTypes: [], regions: [], products: [] })
 
 const landAllSelected = computed(() => landTypeOptions.value.length > 0 && filters.landTypes.length === landTypeOptions.value.length)
@@ -106,7 +116,7 @@ const regionSummary = computed(() => summarize(regionAllSelected.value, filters.
 const productSummary = computed(() => summarize(productAllSelected.value, filters.products, 'All commodities'))
 
 function seedFilters() {
-  filters.fromYear = yearOptions.value[0] ?? ''
+  filters.fromYear = defaultFromYear.value
   filters.toYear = yearOptions.value[yearOptions.value.length - 1] ?? ''
   filters.landTypes = [...landTypeOptions.value]
   filters.revenueTypes = [...revenueTypeOptions.value]
@@ -144,10 +154,11 @@ watchEffect(() => {
   ready.value = true
 })
 
-// Clamp the year range into the new list when the Period switches.
+// Clamp the year range into the new list when the Period switches. A still-valid user selection
+// is kept; an out-of-range bound resets to the default (last N years / newest).
 watch(yearOptions, (ys) => {
   if (!ys.length) return
-  if (filters.fromYear && !ys.includes(filters.fromYear)) filters.fromYear = ys[0]
+  if (filters.fromYear && !ys.includes(filters.fromYear)) filters.fromYear = defaultFromYear.value
   if (filters.toYear && !ys.includes(filters.toYear)) filters.toYear = ys[ys.length - 1]
 })
 
@@ -235,7 +246,8 @@ const selectionEmpty = computed(() =>
 const filterQuery = computed(() => {
   const query = { period: periodParam.value }
   const ys = yearOptions.value
-  if (filters.fromYear && filters.fromYear !== ys[0]) query.fromYear = String(filters.fromYear)
+  // Omit a bound only when it's at its default (last-N-years start / newest), for a clean URL.
+  if (filters.fromYear && filters.fromYear !== defaultFromYear.value) query.fromYear = String(filters.fromYear)
   if (filters.toYear && filters.toYear !== ys[ys.length - 1]) query.toYear = String(filters.toYear)
   if (!selectionEmpty.value) {
     if (filters.landTypes.length < landTypeOptions.value.length) query.landTypes = filters.landTypes.join(',')
@@ -243,7 +255,7 @@ const filterQuery = computed(() => {
     if (filters.regions.length < regionOptions.value.length) query.regions = filters.regions.join(',')
     if (filters.products.length < productOptions.value.length) query.products = filters.products.join(',')
   }
-  if (hasBreakout.value) query.breakout = breakout.value
+  if (breakout.value !== DEFAULT_GROUPBY) query.breakout = breakout.value
   return { query, empty: selectionEmpty.value }
 })
 
@@ -257,7 +269,7 @@ const { data: pivot, pending } = await useAsyncData(
   async () => {
     if (!ready.value) return null
     const { query, empty } = filterQuery.value
-    if (empty) return { groupBy: 'name', periodType: periodType.value, years: [], groups: [], grandTotal: 0, recordCount: 0 }
+    if (empty) return { groupBy: breakout.value, periodType: periodType.value, years: [], groups: [], grandTotal: 0, recordCount: 0 }
     return $fetch(`${apiUrl}/charts/revenue/pivot`, { query })
   },
   { watch: [() => JSON.stringify(filters), ready, breakout, periodParam], dedupe: 'cancel' },
@@ -272,19 +284,19 @@ const commodityTotal = computed(() => groups.value.reduce((sum, g) => sum + (g.t
 watch(pivot, () => nextTick(measureDimCol))
 
 // --- sorting ------------------------------------------------------------------
-// Client-side sort of the commodity groups (the pivot returns them all, unpaginated). The
-// Commodity header sorts by name; each year header by that year's value. Default (sortKey
-// null) keeps the endpoint's total-revenue-desc ranking with no active arrow. In grouped
-// views (monthly, breakout) this reorders the commodity bands; their detail rows (months /
-// breakout values) keep their natural order. The chart is unaffected — it ranks by total.
-const sortKey = ref(null) // null | 'commodity' | <year:number>
+// Client-side sort of the groups (the pivot returns them all, unpaginated). The dimension
+// header sorts by name; each year header by that year's value. Default (sortKey null) keeps
+// the endpoint's total-revenue-desc ranking with no active arrow. In the monthly grouped view
+// this reorders the dimension bands; their month detail rows keep chronological order. The
+// chart is unaffected — it ranks by total.
+const sortKey = ref(null) // null | 'dim' | <year:number>
 const sortDir = ref('desc')
 function setSort(key) {
   if (sortKey.value === key) {
     sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
   } else {
     sortKey.value = key
-    sortDir.value = key === 'commodity' ? 'asc' : 'desc' // text A→Z, values high→low on first click
+    sortDir.value = key === 'dim' ? 'asc' : 'desc' // text A→Z, values high→low on first click
   }
 }
 const sortState = (key) => (sortKey.value === key ? sortDir.value : null) // 'asc' | 'desc' | null
@@ -299,7 +311,7 @@ const sortedGroups = computed(() => {
   const dir = sortDir.value === 'asc' ? 1 : -1
   const key = sortKey.value
   const copy = [...gs]
-  if (key === 'commodity') copy.sort((a, b) => dir * String(a.key).localeCompare(String(b.key)))
+  if (key === 'dim') copy.sort((a, b) => dir * String(a.key).localeCompare(String(b.key)))
   else copy.sort((a, b) => dir * ((a.byYear[key] || 0) - (b.byYear[key] || 0)))
   return copy
 })
@@ -320,8 +332,8 @@ const chartPayload = computed(() => {
     empty: !p.groups?.length,
     periodType: periodType.value,
     valueFormat: 'currency',
-    groupBy: 'name',
-    groupByLabel: 'Commodity',
+    groupBy: breakout.value,
+    groupByLabel: dimLabel.value,
     years: p.years || [],
     groups: (p.groups || []).slice(0, CHART_TOP_N),
   }
@@ -335,25 +347,19 @@ function clearFilters() {
   seedFilters()
 }
 
-// --- CSV: Commodity [| Month] | one column per year ---------------------------
+// --- CSV: <dimension> [| Month] | one column per year -------------------------
 function downloadCsv() {
   const p = pivot.value
   if (!p?.groups?.length) return
   const rows = []
   if (isMonthly.value) {
-    rows.push(['Commodity', 'Month', ...p.years.map(String)])
+    rows.push([dimLabel.value, 'Month', ...p.years.map(String)])
     for (const g of p.groups) {
       rows.push([g.key, 'All months', ...p.years.map((y) => g.byYear[y] ?? '')])
       for (const m of g.months || []) rows.push([g.key, m.monthName, ...p.years.map((y) => m.byYear[y] ?? '')])
     }
-  } else if (hasBreakout.value) {
-    rows.push(['Commodity', breakoutColLabel.value, ...p.years.map(String)])
-    for (const g of p.groups) {
-      rows.push([g.key, 'All', ...p.years.map((y) => g.byYear[y] ?? '')])
-      for (const row of g.rows || []) rows.push([g.key, row.key, ...p.years.map((y) => row.byYear[y] ?? '')])
-    }
   } else {
-    rows.push(['Commodity', ...p.years.map(String)])
+    rows.push([dimLabel.value, ...p.years.map(String)])
     for (const g of p.groups) rows.push([g.key, ...p.years.map((y) => g.byYear[y] ?? '')])
   }
   const esc = (v) => {
@@ -507,13 +513,13 @@ if (datasetExportFilter) {
     </div>
 
     <!-- Toolbar: breakout + collapse control (left), record count + CSV (right) -->
-    <div class="table-toolbar" :class="{ 'table-toolbar--breakout': isAnnual }">
+    <div class="table-toolbar table-toolbar--breakout">
       <div class="table-toolbar__group">
-        <!-- Break-out control (annual grains): adds a grouping column after Commodity -->
-        <div v-if="isAnnual" class="breakout-control">
+        <!-- Break-out control: the single, mutually-exclusive grouping dimension -->
+        <div class="breakout-control">
           <label class="usa-label margin-top-0" for="r-breakout">Break out by</label>
           <select id="r-breakout" v-model="breakout" class="usa-select breakout-select">
-            <option v-for="o in BREAKOUT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            <option v-for="o in GROUP_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </div>
         <button v-if="grouped" type="button" class="usa-button usa-button--outline" :disabled="!groups.length" @click="toggleAll">
@@ -524,7 +530,7 @@ if (datasetExportFilter) {
         <template v-if="pending">Loading…</template>
         <template v-else>
           <strong>{{ (pivot?.recordCount || 0).toLocaleString() }}</strong> records ·
-          <strong>{{ groups.length }}</strong> commodit{{ groups.length === 1 ? 'y' : 'ies' }}<template v-if="singleCommodity"> ·
+          <strong>{{ groups.length }}</strong> {{ groups.length === 1 ? 'group' : 'groups' }}<template v-if="singleCommodity"> ·
           <strong>{{ currency(commodityTotal) }}</strong> total revenue</template>
           <button
             type="button"
@@ -540,22 +546,21 @@ if (datasetExportFilter) {
     <div
       ref="wrapRef"
       class="data-table-wrap pivot margin-top-2"
-      :class="{ 'pivot--flat': isAnnual && !hasBreakout }"
+      :class="{ 'pivot--flat': !isMonthly }"
       :style="{ '--thead-h': `${theadH}px`, '--dim-w': dimW ? `${dimW}px` : undefined }"
     >
       <table class="usa-table usa-table--compact width-full margin-bottom-0 margin-top-0">
         <thead ref="theadRef">
           <tr>
-            <th scope="col" class="dim-col padding-y-105" :aria-sort="ariaSort('commodity')">
-              <button type="button" class="sort-btn" @click="setSort('commodity')">
-                <span>Commodity</span>
-                <svg class="usa-icon sort-icon" :class="{ 'sort-icon--active': sortState('commodity') }" aria-hidden="true" role="img">
-                  <use :href="`/uswds/img/sprite.svg#${sortIcon('commodity')}`" />
+            <th scope="col" class="dim-col padding-y-105" :aria-sort="ariaSort('dim')">
+              <button type="button" class="sort-btn" @click="setSort('dim')">
+                <span>{{ dimLabel }}</span>
+                <svg class="usa-icon sort-icon" :class="{ 'sort-icon--active': sortState('dim') }" aria-hidden="true" role="img">
+                  <use :href="`/uswds/img/sprite.svg#${sortIcon('dim')}`" />
                 </svg>
               </button>
             </th>
             <th v-if="isMonthly" scope="col" class="month-col">Month</th>
-            <th v-else-if="hasBreakout" scope="col" class="breakout-col">{{ breakoutColLabel }}</th>
             <th v-for="y in years" :key="y" scope="col" class="text-right" :aria-sort="ariaSort(y)">
               <button type="button" class="sort-btn sort-btn--right" @click="setSort(y)">
                 <span>{{ y }}</span>
@@ -597,33 +602,7 @@ if (datasetExportFilter) {
             </template>
           </template>
 
-          <!-- Annual + breakout: grouped by commodity -> collapsible breakout rows -> subtotal -->
-          <template v-else-if="hasBreakout">
-            <template v-for="g in sortedGroups" :key="g.key">
-              <tr class="group-row">
-                <th scope="colgroup" :colspan="years.length + 2" class="group-head">
-                  <button type="button" class="group-toggle" :aria-expanded="!collapsed.has(g.key)" @click="toggle(g.key)">
-                    <span aria-hidden="true" class="caret">{{ collapsed.has(g.key) ? '▸' : '▾' }}</span>
-                    <span class="group-name">{{ g.key }}</span>
-                  </button>
-                </th>
-              </tr>
-              <template v-if="!collapsed.has(g.key)">
-                <tr v-for="(row, ri) in g.rows" :key="`${g.key}-${row.key}`" class="detail-row" :class="{ 'row-alt': ri % 2 === 1 }">
-                  <td class="dim-cell"></td>
-                  <td class="breakout-cell">{{ row.key }}</td>
-                  <td v-for="y in years" :key="y" class="text-right">{{ row.byYear[y] ? currency(row.byYear[y]) : '—' }}</td>
-                </tr>
-                <tr class="subtotal-row">
-                  <td class="dim-cell"></td>
-                  <th scope="row" class="breakout-cell subtotal-label">Subtotal:<span class="usa-sr-only"> {{ g.key }}</span></th>
-                  <td v-for="y in years" :key="y" class="text-right">{{ currency(g.byYear[y]) }}</td>
-                </tr>
-              </template>
-            </template>
-          </template>
-
-          <!-- Annual (Calendar/Fiscal Year), no breakout: flat, one row per commodity -->
+          <!-- Annual (Calendar/Fiscal Year): flat, one row per dimension value -->
           <template v-else>
             <tr v-for="(g, gi) in sortedGroups" :key="g.key" class="prod-row" :class="{ 'row-alt': gi % 2 === 1 }">
               <th scope="row" class="dim-cell prod-name">{{ g.key }}</th>

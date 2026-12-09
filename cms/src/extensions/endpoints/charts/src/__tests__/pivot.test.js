@@ -107,26 +107,37 @@ describe('productionPivot', () => {
 });
 
 describe('revenuePivot', () => {
-  it('ranks commodities by total revenue (single unit)', async () => {
+  it('defaults to the revenue_type dimension (no fixed Commodity column, no breakout)', async () => {
+    const db = makeDb([], 0);
+    const out = await revenuePivot(db, { periodType: 'Fiscal Year' });
+    expect(out.groupBy).toBe('revenue_type');
+    expect(called(db, 'groupByRaw', (a) => String(a[0]).includes('"f"."revenue_type"'))).toBe(true);
+    // No secondary sub-grouping on commodity — it's single-dimension now.
+    expect(called(db, 'groupByRaw', (a) => String(a[0]).includes('"c"."name"'))).toBe(false);
+  });
+
+  it('falls back to revenue_type for an unknown breakout', async () => {
+    const out = await revenuePivot(makeDb([{ dim: 'Royalties', yr: 2020, amt: 5, cnt: 1 }], 1), { periodType: 'Fiscal Year', breakout: 'bogus' });
+    expect(out.groupBy).toBe('revenue_type');
+  });
+
+  it('ranks groups by total revenue (single unit)', async () => {
     const rows = [
-      { dim: 'Coal', yr: 2020, amt: 10, cnt: 100 },
-      { dim: 'Oil', yr: 2020, amt: 1000, cnt: 2 },
+      { dim: 'Rents', yr: 2020, amt: 10, cnt: 100 },
+      { dim: 'Royalties', yr: 2020, amt: 1000, cnt: 2 },
     ];
     const out = await revenuePivot(makeDb(rows, 102), { periodType: 'Fiscal Year' });
-    expect(out.groups.map((g) => g.key)).toEqual(['Oil', 'Coal']); // by total revenue, not record count
+    expect(out.groups.map((g) => g.key)).toEqual(['Royalties', 'Rents']); // by total revenue, not record count
     expect(out.grandTotal).toBe(1010);
   });
 
-  it('relabels empty/null commodity as "Not tied to a commodity" and merges them', async () => {
-    const rows = [
-      { dim: null, yr: 2020, amt: 500, cnt: 5 },
-      { dim: '', yr: 2021, amt: 200, cnt: 2 },
-      { dim: 'Oil', yr: 2020, amt: 50, cnt: 1 },
-    ];
-    const out = await revenuePivot(makeDb(rows, 8), { periodType: 'Fiscal Year' });
-    const none = out.groups.find((g) => g.key === 'Not tied to a commodity');
-    expect(none).toBeTruthy();
-    expect(none.byYear).toEqual({ 2020: 500, 2021: 200 }); // null and '' merged into one group
+  it('relabels null/blank per dimension: commodity -> "Not tied to a commodity", else "(Not specified)"', async () => {
+    const commodity = await revenuePivot(makeDb([{ dim: null, yr: 2020, amt: 500, cnt: 5 }, { dim: '', yr: 2021, amt: 200, cnt: 2 }], 7), { periodType: 'Fiscal Year', breakout: 'commodity' });
+    const tied = commodity.groups.find((g) => g.key === 'Not tied to a commodity');
+    expect(tied.byYear).toEqual({ 2020: 500, 2021: 200 }); // null and '' merged into one group
+
+    const revType = await revenuePivot(makeDb([{ dim: null, yr: 2020, amt: 9, cnt: 1 }], 1), { periodType: 'Fiscal Year' });
+    expect(revType.groups.find((g) => g.key === '(Not specified)')).toBeTruthy();
   });
 
   it('filters by revenue type (fund.revenue_type) and region', async () => {
@@ -137,9 +148,9 @@ describe('revenuePivot', () => {
     expect(called(db, 'whereRaw', (a) => String(a[0]).includes('COALESCE'))).toBe(true);
   });
 
-  it('groups by and filters the Commodity selection on commodity NAME, not product', async () => {
+  it('groups by commodity NAME (not product) when breakout=commodity, and the Commodity filter matches NAME', async () => {
     const db = makeDb([], 0);
-    await revenuePivot(db, { periodType: 'Monthly', products: ['Oil'] });
+    await revenuePivot(db, { periodType: 'Monthly', breakout: 'commodity', products: ['Oil'] });
     // The "Commodity" filter must match commodity.name (legacy revenue-by-commodity semantics),
     // not commodity.product — otherwise a name that spans multiple products undercounts.
     expect(called(db, 'whereIn', (a) => a[0] === 'c.name' && Array.isArray(a[1]) && a[1].includes('Oil'))).toBe(true);
@@ -148,36 +159,42 @@ describe('revenuePivot', () => {
     expect(called(db, 'groupByRaw', (a) => String(a[0]).includes('"c"."product"'))).toBe(false);
   });
 
-  it('reports groupBy as name', async () => {
-    const out = await revenuePivot(makeDb([{ dim: 'Oil', yr: 2020, amt: 5, cnt: 1 }], 1), { periodType: 'Fiscal Year' });
-    expect(out.groupBy).toBe('name');
+  it('groups on the chosen dimension column (breakout=state -> location.state_name)', async () => {
+    const db = makeDb([], 0);
+    const out = await revenuePivot(db, { periodType: 'Fiscal Year', breakout: 'state' });
+    expect(out.groupBy).toBe('state');
+    expect(called(db, 'groupByRaw', (a) => String(a[0]).includes('"l"."state_name"'))).toBe(true);
   });
 
-  it('adds month detail for the monthly grain', async () => {
-    const rows = [{ dim: 'Oil', yr: 2020, mo: 3, amt: 5, cnt: 1 }];
-    const out = await revenuePivot(makeDb(rows, 1), { periodType: 'Monthly' });
-    expect(out.periodType).toBe('Monthly');
-    expect(out.groups[0].months[0].monthName).toBe('March');
+  it('builds the County dimension as a "<state>, <county> County" label', async () => {
+    const db = makeDb([], 0);
+    await revenuePivot(db, { periodType: 'Fiscal Year', breakout: 'county' });
+    expect(called(db, 'groupByRaw', (a) => String(a[0]).includes(`concat("l"."state_name", ', ', "l"."county", ' County')`))).toBe(true);
   });
 
-  it('breaks a commodity out into rows[] by the requested dimension (annual only)', async () => {
+  it('orders County groups by state, then county (not by revenue); "(Not specified)" last', async () => {
     const rows = [
-      { dim: 'Oil', sub: 'Royalties', yr: 2020, amt: 700, cnt: 3 },
-      { dim: 'Oil', sub: 'Rents', yr: 2020, amt: 300, cnt: 2 },
+      { dim: 'Texas, Andrews County', yr: 2020, amt: 1, cnt: 1 },
+      { dim: 'Alabama, Mobile County', yr: 2020, amt: 1000, cnt: 1 },
+      { dim: null, yr: 2020, amt: 1, cnt: 1 },
+      { dim: 'Alabama, Baldwin County', yr: 2020, amt: 5, cnt: 1 },
     ];
-    const out = await revenuePivot(makeDb(rows, 5), { periodType: 'Fiscal Year', breakout: 'revenue_type' });
-    expect(out.breakout).toBe('revenue_type');
-    const oil = out.groups[0];
-    expect(oil.rows.map((r) => r.key)).toEqual(['Royalties', 'Rents']); // rows sorted by total desc
-    expect(oil.byYear).toEqual({ 2020: 1000 }); // commodity subtotal across breakout values
+    const out = await revenuePivot(makeDb(rows, 4), { periodType: 'Fiscal Year', breakout: 'county' });
+    expect(out.groups.map((g) => g.key)).toEqual([
+      'Alabama, Baldwin County',
+      'Alabama, Mobile County',
+      'Texas, Andrews County',
+      '(Not specified)',
+    ]);
   });
 
-  it('ignores the breakout for the monthly grain (month detail wins)', async () => {
-    const rows = [{ dim: 'Oil', yr: 2020, mo: 1, amt: 5, cnt: 1 }];
-    const out = await revenuePivot(makeDb(rows, 1), { periodType: 'Monthly', breakout: 'state' });
-    expect(out.breakout).toBeNull();
-    expect(out.groups[0].rows).toBeUndefined();
-    expect(out.groups[0].months[0].monthName).toBe('January');
+  it('adds month detail for the monthly grain and still honors the dimension', async () => {
+    const rows = [{ dim: 'Royalties', yr: 2020, mo: 3, amt: 5, cnt: 1 }];
+    const out = await revenuePivot(makeDb(rows, 1), { periodType: 'Monthly', breakout: 'revenue_type' });
+    expect(out.periodType).toBe('Monthly');
+    expect(out.groupBy).toBe('revenue_type');
+    expect(out.groups[0].key).toBe('Royalties');
+    expect(out.groups[0].months[0].monthName).toBe('March');
   });
 });
 
