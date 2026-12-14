@@ -116,7 +116,7 @@ INSERT INTO location (id, name, fips_code, state, state_name, county, land_class
                       land_type, region_type, district_type, offshore_region, sort, legacy_id)
 SELECT gen_random_uuid(), s.name, s.fips_code, s.state, s.state_name, s.county, s.land_class,
        s.land_category, s.land_type, s.region_type, s.district_type, s.offshore_region,
-       nullif(s.sort,'')::int, s.legacy_id::int
+       s.sort, s.legacy_id::int
 FROM stg_location s
 WHERE NOT EXISTS (
   SELECT 1 FROM location l
@@ -128,7 +128,7 @@ WHERE NOT EXISTS (
     AND COALESCE(l.offshore_region,'') = COALESCE(s.offshore_region,''));
 
 INSERT INTO commodity (id, name, sort, mineral_lease_type, product, legacy_id)
-SELECT gen_random_uuid(), s.name, nullif(s.sort,'')::int, s.mineral_lease_type, s.product, s.legacy_id::int
+SELECT gen_random_uuid(), s.name, s.sort, s.mineral_lease_type, s.product, s.legacy_id::int
 FROM stg_commodity s
 WHERE NOT EXISTS (
   SELECT 1 FROM commodity c
