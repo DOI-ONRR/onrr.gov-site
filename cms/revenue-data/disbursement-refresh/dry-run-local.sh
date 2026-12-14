@@ -36,6 +36,15 @@ trap 'rm -f "$TMP_SQL"' EXIT
 sed -E "s#\\\\copy (stg_[a-z]+) +FROM '([a-z]+\.csv)'#\\\\copy \1 FROM '$CDIR/\2'#" "$LOAD_SQL" \
   | sed -E "s/^-- COMMIT;.*$//" \
   > "$TMP_SQL"
+
+# --simulate-upgrade: reproduce the upgrade failure mode locally by nulling out every
+# dimension legacy_id right after BEGIN (inside the rolled-back txn). If the load still
+# resolves every fact FK, the natural-key matching is proven independent of legacy_id.
+if [ "${1:-}" = "--simulate-upgrade" ]; then
+  echo "(simulating upgrade: dimension legacy_id set NULL before load)"
+  sed -i.bak "s#^CREATE EXTENSION IF NOT EXISTS pgcrypto;.*#&\n\\\\echo (sim) nulling dimension legacy_id\nUPDATE period SET legacy_id=NULL; UPDATE fund SET legacy_id=NULL; UPDATE location SET legacy_id=NULL; UPDATE commodity SET legacy_id=NULL;#" "$TMP_SQL"
+  rm -f "$TMP_SQL.bak"
+fi
 printf '\n\\echo (dry run) rolling back — no changes persisted\nROLLBACK;\n' >> "$TMP_SQL"
 
 docker cp "$TMP_SQL" "$CONTAINER:$CDIR/load.dryrun.sql"
