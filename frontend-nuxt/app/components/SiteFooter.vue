@@ -3,7 +3,7 @@
     <div class="site-footer">
       <div class="grid-container">
         <div class="footer-row">
-          <img src="/img/onrr_seal_logo.svg" alt="" class="footer-seal__img">
+          <img src="/img/onrr_seal_logo_legacy.svg" alt="" class="footer-seal__img">
           <div class="footer-body">
             <ul class="footer-links">
               <li><a href="/">Home</a></li>

@@ -2,7 +2,7 @@
   <div class="masthead">
     <div class="grid-container">
       <NuxtLink class="agency-logo" to="/" title="ONRR.gov home">
-        <img src="/img/onrr_seal_logo.svg" alt="" class="agency-logo__seal">
+        <img src="/img/onrr_seal_logo_legacy.svg" alt="" class="agency-logo__seal">
         <span class="agency-logo__name">Office of Natural<br>Resources Revenue (ONRR)</span>
       </NuxtLink>
       <ul class="masthead-utility">
