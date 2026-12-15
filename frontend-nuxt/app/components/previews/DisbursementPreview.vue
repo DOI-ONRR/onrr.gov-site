@@ -151,11 +151,18 @@ function applyQueryToFilters() {
   if (!isFy.value) applyMulti('commodities', commodityOptions.value, 'commodities')
 }
 
+// Default the year range to the most recent N available years rather than the full history.
+// With the NRRD backfill the fiscal-year list now reaches back to 2004, so defaulting to every
+// year is noise; show a recent window. All years stay in the dropdowns (full history is one
+// selection away), and a fromYear/toYear URL param still overrides this via applyQueryToFilters.
+// "5 years" = the 5 most recent entries in the list (index-based), so gaps don't shrink it.
+const DEFAULT_YEAR_SPAN = 5
 const ready = ref(false)
 watchEffect(() => {
   if (ready.value || !options.value) return
-  filters.fromYear = yearOptions.value[0] ?? null
-  filters.toYear = yearOptions.value[yearOptions.value.length - 1] ?? null
+  const yrs = yearOptions.value
+  filters.toYear = yrs[yrs.length - 1] ?? null
+  filters.fromYear = yrs[Math.max(0, yrs.length - DEFAULT_YEAR_SPAN)] ?? null
   // Default to everything selected (all boxes checked).
   filters.recipients = recipientOptions.value.map((r) => r.key)
   filters.sources = [...sourceOptions.value]
