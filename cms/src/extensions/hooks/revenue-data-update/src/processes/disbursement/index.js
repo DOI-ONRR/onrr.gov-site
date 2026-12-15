@@ -501,6 +501,23 @@ export async function loadFiscalYearDisbursement(periodService, disbursementServ
         limit: -1,
       });
 
+      // Read the fiscal year's monthly disbursements — both the guard below and the input to the
+      // recompute. amount is a decimal column, which pg returns as a STRING — coerce before summing,
+      // or `+=` concatenates ("100.00200.00") and the row fails to insert as numeric.
+      const monthlyPeriodIds = monthlyPeriods.map((p) => p.id);
+      const monthly = await disbursementService.readByQuery({
+        filter: { period: { _in: monthlyPeriodIds } },
+        fields: ['location', 'commodity', 'fund', 'amount'],
+        limit: -1,
+      });
+
+      // Don't delete-and-refresh a fiscal year that has NO monthly disbursement rows to recompute
+      // from. Older years can exist as FY-only totals — e.g. backfilled directly from NRRD, which
+      // carries pre-FY2015 history only at fiscal-year grain. Those years still have the 12 monthly
+      // PERIOD rows (so they pass the completeness gate above) but zero monthly DISBURSEMENT rows, so
+      // the delete below would wipe their FY totals with nothing to rebuild from. Leave them intact.
+      if (monthly.length === 0) continue;
+
       // A complete fiscal year that has no FY rows yet is one whose final month was just processed
       // (not merely a refresh of an already-summarized year). Record it so updateDatasetMetadata can
       // stamp the yearly dataset_metadata row — its coverage ends at this fiscal year's end.
@@ -514,15 +531,7 @@ export async function loadFiscalYearDisbursement(periodService, disbursementServ
         await yieldToEventLoop();
       }
 
-      // Aggregate the fiscal year's monthly disbursements by location + commodity + fund. amount is
-      // a decimal column, which pg returns as a STRING — coerce before summing, or `+=` concatenates
-      // ("100.00200.00") and the row fails to insert as numeric.
-      const monthlyPeriodIds = monthlyPeriods.map((p) => p.id);
-      const monthly = await disbursementService.readByQuery({
-        filter: { period: { _in: monthlyPeriodIds } },
-        fields: ['location', 'commodity', 'fund', 'amount'],
-        limit: -1,
-      });
+      // Aggregate the fiscal year's monthly disbursements by location + commodity + fund.
 
       const aggregate = new Map();
       for (const d of monthly) {

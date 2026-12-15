@@ -73,4 +73,24 @@ describe('loadFiscalYearDisbursement', () => {
     expect(disbursementService.createMany).not.toHaveBeenCalled();
     expect(result.disbursementsCreated).toBe(0);
   });
+
+  it('preserves externally-loaded FY-only totals: 12 monthly periods but zero monthly disbursements → does NOT delete', async () => {
+    // Older years (e.g. a direct NRRD backfill of pre-FY2015 history) exist only at fiscal-year
+    // grain: the 12 monthly PERIOD rows are present, but there are no monthly DISBURSEMENT rows to
+    // recompute from. The delete-and-refresh must leave the existing FY rows alone — otherwise it
+    // wipes them with nothing to rebuild (the regression that erased FY 2004–2014 on upgrade).
+    periodService.readByQuery
+      .mockResolvedValueOnce([{ id: 'fy2010', fiscal_year: 2010 }])
+      .mockResolvedValueOnce(twelveMonths); // 12 monthly periods → passes the completeness gate
+    disbursementService.readByQuery
+      .mockResolvedValueOnce([{ id: 'nrrd1' }, { id: 'nrrd2' }]) // existing FY rows (backfilled)
+      .mockResolvedValueOnce([]); // but NO monthly disbursements for the year
+
+    await loadFiscalYearDisbursement(periodService, disbursementService, result);
+
+    expect(disbursementService.deleteMany).not.toHaveBeenCalled();
+    expect(disbursementService.createMany).not.toHaveBeenCalled();
+    expect(result.disbursementsCreated).toBe(0);
+    expect(result.fiscalYearsCompleted || []).toEqual([]); // not a newly-completed year
+  });
 });
