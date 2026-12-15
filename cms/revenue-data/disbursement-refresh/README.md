@@ -109,12 +109,44 @@ COMMIT;   -- or ROLLBACK; to discard
 `after_rows` should match the export's disbursement count; the type breakdown should
 show Monthly + Fiscal Year.
 
+## Step 2 (alternative) — additive backfill of missing history
+
+Use `backfill-historical-disbursement.sql` **instead of** the full load when upgrade already
+holds data your export doesn't (e.g. the monthly pipeline has run since you exported, so the
+newest months are only on upgrade). The full load's `TRUNCATE` would drop them.
+
+The backfill reuses the same staging / natural-key dimension insert / uuid maps / FK guard,
+but replaces the `TRUNCATE`+reload with an **insert scoped to periods that are currently empty
+on the target**:
+
+- entirely-missing periods (the FY-only history **FY2004–FY2014**) get populated from NRRD;
+- every already-populated period (all of 2015–2026, including pipeline-added rows) is skipped —
+  nothing existing is touched, and no FY period is double-counted (NRRD's FY breakdown differs
+  from the pipeline's recomputed one, so scoping to empty periods is what prevents duplicates).
+
+```bash
+cd ./nrrd-export
+psql "host=localhost port=<P2> dbname=<db> user=<user> password=<pw> sslmode=require" \
+  -v ON_ERROR_STOP=1 -f /path/to/backfill-historical-disbursement.sql
+# review: INSERT count = history restored; "FY rows by year" shows 2004–2014 present and
+# 2015+ unchanged; Monthly total unchanged. Then COMMIT; (or ROLLBACK;).
+```
+
+> **PREREQUISITE — deploy the hook fix first (chore/4537).** The monthly `revenue_data_update`
+> used to delete-and-refresh every "complete" fiscal year and recompute from its monthly rows,
+> which erased FY2004–2014 (they have 12 monthly *period* rows but zero monthly *disbursement*
+> rows). The fix to `loadFiscalYearDisbursement` skips a year with no monthly disbursements to
+> recompute from. Run the backfill only after that fix is live on upgrade, or the next monthly
+> update wipes FY2004–2014 again.
+
 ## Step 3 — purge caches (so the API/pages reflect the new data)
 
 Raw SQL bypasses Directus' cache. After COMMIT, clear it:
+
 ```bash
 curl -X POST https://<upgrade-cms-host>/utils/cache/clear -H "Authorization: Bearer <admin-token>"
 ```
+
 (or `FLUSHDB` on the upgrade Redis). The CMS reads fine without a restart; only the
 flows/operations in-memory cache needs a restart, which this load doesn't touch.
 
