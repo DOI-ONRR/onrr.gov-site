@@ -146,9 +146,8 @@ function cellClass(c) {
 <style lang="scss" scoped>
 // "As of" / snapshot-date line above the table (mockup .as-of).
 .as-of {
-  font-size: 0.85rem;
+  font-size: 1rem;
   color: #565c65;
-  font-weight: bold;
 }
 
 // Scrollable bordered wrapper (mockup .price-table-wrap).
