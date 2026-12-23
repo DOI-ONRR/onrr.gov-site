@@ -57,12 +57,16 @@ module.exports = function (env) {
     LICENSE_KEY: env.LICENSE_KEY,
     MAX_RELATIONAL_DEPTH: 200,
     CORS_ENABLED: true,
-    CMS_TOKEN: env.DIRECTUS_EXTENSION_FLOWS_UPSTREAM_AUTH_TOKEN,
+    // NOTE: the upstream (admin-capable) token is intentionally NOT aliased into
+    // the Directus env here. It is read only server-side by the onrr-flows
+    // endpoint via process.env.DIRECTUS_EXTENSION_FLOWS_UPSTREAM_AUTH_TOKEN, so it
+    // never enters FLOWS_ENV_ALLOW_LIST and is unreachable from Flow exec
+    // operations' data.$env. Do not add CMS_TOKEN back to the allow-list.
     // Token the Publish flows send when calling this CMS's own onrr-flows
     // endpoints ({{$env.FLOWS_LOCAL_TOKEN}}); its account must be in one of the
     // ONRR_FLOWS_ALLOWED_ROLES.
     FLOWS_LOCAL_TOKEN: env.DIRECTUS_EXTENSION_FLOWS_LOCAL_AUTH_TOKEN,
-    FLOWS_ENV_ALLOW_LIST: "UPSTREAM_URL,PUBLIC_URL,CMS_TOKEN,FLOWS_LOCAL_TOKEN,DIRECTUS_PUBLIC_HOST",
+    FLOWS_ENV_ALLOW_LIST: "UPSTREAM_URL,PUBLIC_URL,FLOWS_LOCAL_TOKEN,DIRECTUS_PUBLIC_HOST",
     // Comma-separated role names allowed to call the onrr-flows endpoints.
     // No default: if unset, the endpoints reject every request.
     ONRR_FLOWS_ALLOWED_ROLES: env.ONRR_FLOWS_ALLOWED_ROLES,

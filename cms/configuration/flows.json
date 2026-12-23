@@ -80,11 +80,11 @@
                     "position_x": 19,
                     "position_y": 1,
                     "options": {
-                        "url": "{{$env.UPSTREAM_URL}}/items/{{$trigger.collection}}/{{$trigger.item}}",
+                        "url": "{{$env.DIRECTUS_PUBLIC_HOST}}/onrr-flows/upstream/items/{{$trigger.collection}}/{{$trigger.item}}",
                         "headers": [
                             {
                                 "header": "Authorization",
-                                "value": "Bearer {{$env.CMS_TOKEN}}"
+                                "value": "Bearer {{$env.FLOWS_LOCAL_TOKEN}}"
                             }
                         ]
                     },
@@ -1314,11 +1314,11 @@
                     "position_y": 1,
                     "options": {
                         "method": "POST",
-                        "url": "{{$env['UPSTREAM_URL']}}/items/{{$trigger.collection}}",
+                        "url": "{{$env.DIRECTUS_PUBLIC_HOST}}/onrr-flows/upstream/items/{{$trigger.collection}}",
                         "headers": [
                             {
                                 "header": "Authorization",
-                                "value": "Bearer {{$env.CMS_TOKEN}}"
+                                "value": "Bearer {{$env.FLOWS_LOCAL_TOKEN}}"
                             }
                         ],
                         "body": "{{$trigger.item}}"
