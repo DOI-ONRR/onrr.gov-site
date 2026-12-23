@@ -26,7 +26,7 @@
 		"test:watch": "vitest"
 	},
 	"dependencies": {
-		"sanitize-html": "^2.17.0"
+		"sanitize-html": "^2.18.2"
 	},
 	"devDependencies": {
 		"@directus/extensions-sdk": "^17.1.4",
